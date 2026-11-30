@@ -30,7 +30,7 @@ public class AccessService {
         }
         Optional<AccessGrant> grant = grants.findByPatientIdAndGranteeUserIdAndRevokedAtIsNull(patient.getId(), userId);
         AccessLevel level = AccessLevel.NONE;
-        if (grant.isPresent()) {
+        if (grant.isPresent() && !grant.get().isPaused()) {
             level = grant.get().getAccessLevel() == GrantLevel.MANAGE ? AccessLevel.MANAGE : AccessLevel.VIEW;
         }
         if (userId.equals(patient.getLinkedUserId()) && !level.atLeast(AccessLevel.CONFIRM)) {
@@ -77,7 +77,7 @@ public class AccessService {
             if (p.getLinkedUserId() != null) {
                 result.add(p.getLinkedUserId());
             }
-            grants.findByPatientIdAndRevokedAtIsNull(patientId).forEach(g -> result.add(g.getGranteeUserId()));
+            grants.findByPatientIdAndRevokedAtIsNull(patientId).stream().filter(g -> !g.isPaused()).forEach(g -> result.add(g.getGranteeUserId()));
         });
         return result;
     }
@@ -92,7 +92,7 @@ public class AccessService {
                 result.add(p.getLinkedUserId());
             }
             grants.findByPatientIdAndRevokedAtIsNull(patientId).stream()
-                    .filter(g -> g.getAccessLevel() == GrantLevel.MANAGE)
+                    .filter(g -> !g.isPaused() && g.getAccessLevel() == GrantLevel.MANAGE)
                     .forEach(g -> result.add(g.getGranteeUserId()));
         });
         return result;

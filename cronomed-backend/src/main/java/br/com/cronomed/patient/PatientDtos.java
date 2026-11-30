@@ -37,6 +37,6 @@ public final class PatientDtos {
     }
 
     public record GrantResponse(UUID id, UUID patientId, UUID granteeUserId, String granteeName, String granteeEmail,
-                                GrantLevel level, Relationship relationship, Instant consentAt, Instant createdAt) {
+                                GrantLevel level, Relationship relationship, Instant consentAt, Instant createdAt, boolean paused, String role, String registration, String specialty) {
     }
 }

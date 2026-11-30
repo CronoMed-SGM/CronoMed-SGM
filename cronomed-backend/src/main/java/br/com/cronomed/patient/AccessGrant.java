@@ -20,6 +20,10 @@ import lombok.Setter;
 @NoArgsConstructor
 public class AccessGrant {
 
+    @Column(nullable=false) private boolean paused;
+    @Column(length=20) private String role;
+    @Column(length=60) private String registration;
+    @Column(length=120) private String specialty;
     @Id
     private UUID id;
 

@@ -2,12 +2,13 @@
 #
 # Uso (PowerShell, dentro da pasta cronomed-backend OU informando o caminho):
 #   powershell -ExecutionPolicy Bypass -File .\iniciar-cronomed.ps1
-#   powershell -ExecutionPolicy Bypass -File .\iniciar-cronomed.ps1 -Mac AA:BB:CC:DD:EE:FF
+#   powershell -ExecutionPolicy Bypass -File .\iniciar-cronomed.ps1 -Mac 7C:D5:44:2E:74:44
 #   powershell -ExecutionPolicy Bypass -File .\iniciar-cronomed.ps1 -Backend C:\dev\Projeto-Cronomed\cronomed-backend
 #
-# O que faz: cria o .env com senhas aleatorias (so se ainda nao existir/estiver em branco), cria o usuario
-# MQTT da API e (se informar -Mac) o da caixa, sobe o Docker Compose, espera a API ficar pronta, tenta liberar
-# a porta 1883 no firewall e mostra o IP que vai em MQTT_HOST do secrets.h.
+# O que faz: cria o .env com senhas aleatorias (so se ainda nao existir/estiver em branco), atualiza os usuarios
+# base do Mosquitto preservando usuarios individuais (MACs) ja cadastrados, cria/atualiza o usuario da caixa
+# quando -Mac for informado, sobe o Docker Compose, espera a API ficar pronta, tenta liberar a porta 1883 no
+# firewall e mostra o IP que vai em MQTT_HOST do secrets.h.
 
 param(
     [string]$Backend = "",
@@ -27,6 +28,17 @@ function Novo-Segredo([int]$bytes) {
     $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
     $rng.GetBytes($b)
     return (($b | ForEach-Object { $_.ToString("x2") }) -join "")
+}
+
+function Ler-SenhaMascarada([string]$mensagem) {
+    $sec = Read-Host -Prompt $mensagem -AsSecureString
+    if ($null -eq $sec -or $sec.Length -eq 0) { return "" }
+    $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)
+    try {
+        return [Runtime.InteropServices.Marshal]::PtrToStringAuto($bstr)
+    } finally {
+        [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
+    }
 }
 
 # ---------- 1. localizar a pasta do back-end
@@ -78,7 +90,7 @@ if (Precisa-Gerar (Valor-Env "DB_PASSWORD")) {
 }
 if (Precisa-Gerar (Valor-Env "JWT_SECRET")) { Definir-Env "JWT_SECRET" (Novo-Segredo 48); Ok "JWT_SECRET gerado (96 caracteres)" }
 if (Precisa-Gerar (Valor-Env "MQTT_API_PASSWORD")) { Definir-Env "MQTT_API_PASSWORD" (Novo-Segredo 16); Ok "MQTT_API_PASSWORD gerada" }
-if (Precisa-Gerar (Valor-Env "MQTT_BOX_PASSWORD")) { Definir-Env "MQTT_BOX_PASSWORD" (Novo-Segredo 16); Ok "MQTT_BOX_PASSWORD gerada (copie para MQTT_PASSWORD no secrets.h)" }
+if (Precisa-Gerar (Valor-Env "MQTT_BOX_PASSWORD")) { Definir-Env "MQTT_BOX_PASSWORD" (Novo-Segredo 16); Ok "MQTT_BOX_PASSWORD gerada" }
 if ((Valor-Env "MQTT_BOX_USER") -eq "") { Definir-Env "MQTT_BOX_USER" "cronomed-box" }
 Definir-Env "COOKIE_SECURE" "false"
 Definir-Env "SPRING_PROFILES_ACTIVE" "dev"
@@ -86,29 +98,78 @@ $apiUser = Valor-Env "MQTT_API_USER"; if ($apiUser -eq "") { $apiUser = "cronome
 $apiPass = Valor-Env "MQTT_API_PASSWORD"
 
 # ---------- 4. usuarios MQTT
-Passo "Criando usuarios do Mosquitto"
+Passo "Atualizando usuarios do Mosquitto (preservando caixas individuais)"
 $pastaMq = Join-Path $Backend "docker\mosquitto"
 if (-not (Test-Path $pastaMq)) { Falha "Pasta docker\mosquitto nao encontrada." }
 $passwd = Join-Path $pastaMq "passwd"
 
-$boxUser = Valor-Env "MQTT_BOX_USER"; $boxPass = Valor-Env "MQTT_BOX_PASSWORD"
+$boxUser = Valor-Env "MQTT_BOX_USER"
+$boxPass = Valor-Env "MQTT_BOX_PASSWORD"
 $macLimpo = ""
+$senhaCaixaGeradaAgora = $false
+
 if ($Mac -ne "") {
     $macLimpo = ($Mac -replace "[:\-\s]", "").ToUpper()
-    if ($macLimpo -notmatch "^[0-9A-F]{12}$") { Falha "MAC invalido: $Mac (esperado 6 pares hexadecimais, ex.: AA:BB:CC:DD:EE:FF)" }
-    if ($SenhaMqttCaixa -eq "") { $SenhaMqttCaixa = Novo-Segredo 12 }
+    if ($macLimpo -notmatch "^[0-9A-F]{12}$") {
+        Falha "MAC invalido: $Mac (esperado 6 pares hexadecimais, ex.: 7C:D5:44:2E:74:44)"
+    }
+    if ($SenhaMqttCaixa -eq "") {
+        $SenhaMqttCaixa = Ler-SenhaMascarada "    Digite a senha MQTT para a caixa $macLimpo (deixe vazio e aperte Enter para gerar aleatoria)"
+        if ($SenhaMqttCaixa -eq "") {
+            $SenhaMqttCaixa = Novo-Segredo 16
+            $senhaCaixaGeradaAgora = $true
+        }
+    }
 }
-# O arquivo e gerado dentro do container (em /tmp) e copiado pela saida padrao: evita o erro
-# "Unable to open file for writing. File exists" que acontece ao gravar direto numa pasta do OneDrive.
-$cmd = "mosquitto_passwd -b -c /tmp/p '$apiUser' '$apiPass' && mosquitto_passwd -b /tmp/p '$boxUser' '$boxPass'"
-if ($macLimpo -ne "") { $cmd += " && mosquitto_passwd -b /tmp/p '$macLimpo' '$SenhaMqttCaixa'" }
-$cmd += " && cat /tmp/p"
-$saida = docker run --rm eclipse-mosquitto:2 sh -c $cmd
-if ($LASTEXITCODE -ne 0 -or -not $saida) { Falha "Nao consegui gerar os usuarios MQTT. Veja a mensagem acima." }
-$conteudo = (($saida | Where-Object { $_ -match "^[^:\s]+:" }) -join "`n") + "`n"
+
+# Preserva todos os usuarios individuais (MACs) ja cadastrados no passwd atual.
+$usuariosPreservados = @()
+$nomesPreservados = @()
+if (Test-Path $passwd) {
+    $ignorar = @($apiUser, $boxUser)
+    if ($macLimpo -ne "") { $ignorar += $macLimpo }
+    foreach ($linhaExistente in (Get-Content -Path $passwd -Encoding UTF8)) {
+        $limpa = $linhaExistente.Trim()
+        if ($limpa -match "^([^:\s]+):\S+$") {
+            $uExistente = $Matches[1]
+            if ($ignorar -notcontains $uExistente) {
+                $usuariosPreservados += $limpa
+                $nomesPreservados += $uExistente
+            }
+        }
+    }
+}
+
+# Gera apenas os hashes atualizados dentro do container (em /tmp) usando variaveis de ambiente (-e)
+# e script via stdin (sh -s), evitando injecao de shell e problemas de escrita direta no OneDrive/Windows.
+$dockerArgs = @(
+    "run", "--rm", "-i",
+    "-e", "MQTT_API_USER=$apiUser",
+    "-e", "MQTT_API_PASSWORD=$apiPass",
+    "-e", "MQTT_BOX_USER=$boxUser",
+    "-e", "MQTT_BOX_PASSWORD=$boxPass"
+)
+if ($macLimpo -ne "") {
+    $dockerArgs += @("-e", "MQTT_MAC_USER=$macLimpo", "-e", "MQTT_MAC_PASSWORD=$SenhaMqttCaixa")
+}
+$dockerArgs += @("eclipse-mosquitto:2", "sh", "-s")
+
+$shScript = 'set -e; mosquitto_passwd -b -c /tmp/p "$MQTT_API_USER" "$MQTT_API_PASSWORD"; if [ -n "$MQTT_BOX_USER" ] && [ -n "$MQTT_BOX_PASSWORD" ]; then mosquitto_passwd -b /tmp/p "$MQTT_BOX_USER" "$MQTT_BOX_PASSWORD"; fi; if [ -n "$MQTT_MAC_USER" ] && [ -n "$MQTT_MAC_PASSWORD" ]; then mosquitto_passwd -b /tmp/p "$MQTT_MAC_USER" "$MQTT_MAC_PASSWORD"; fi; cat /tmp/p #'
+$oldOutputEncoding = $OutputEncoding; try { $OutputEncoding = New-Object System.Text.UTF8Encoding($false); $saida = $shScript | & docker @dockerArgs } finally { $OutputEncoding = $oldOutputEncoding }
+$linhasGeradas = @($saida | ForEach-Object { $_.Trim() } | Where-Object { $_ -match "^[^:\s]+:\S+$" })
+if ($LASTEXITCODE -ne 0 -or $linhasGeradas.Count -eq 0) {
+    Falha "Nao consegui gerar os usuarios MQTT. Veja a mensagem acima."
+}
+
+$todasLinhas = @()
+$todasLinhas += $linhasGeradas
+$todasLinhas += $usuariosPreservados
+$conteudo = ($todasLinhas -join "`n") + "`n"
 [System.IO.File]::WriteAllText($passwd, $conteudo, (New-Object System.Text.UTF8Encoding($false)))
-Ok "usuarios criados: $apiUser, $boxUser" 
-if ($macLimpo -ne "") { Ok "usuario da caixa: $macLimpo" }
+
+Ok "usuarios base atualizados: $apiUser, $boxUser"
+if ($macLimpo -ne "") { Ok "usuario individual cadastrado/atualizado: $macLimpo" }
+if ($nomesPreservados.Count -gt 0) { Ok ("usuarios individuais preservados: " + ($nomesPreservados -join ", ")) }
 
 # ---------- 5. subir
 Passo "Subindo PostgreSQL, Mosquitto e API (a primeira vez demora alguns minutos)"
@@ -158,12 +219,19 @@ Write-Host "================ PRONTO ================" -ForegroundColor Green
 Write-Host "Swagger : http://localhost:8080/swagger-ui.html"
 Write-Host "Web     : em outro terminal, cronomed-web -> npm install ; npm run dev  (http://localhost:5173)"
 Write-Host ""
-Write-Host "Caixa (ESP32) - confira no secrets.h do firmware:" -ForegroundColor Cyan
-Write-Host "  MQTT_USER     = $boxUser"
-Write-Host "  MQTT_PASSWORD = $boxPass"
+Write-Host "Caixa (ESP32) - confira no secrets.h do firmware (modo seguro por MAC %u):" -ForegroundColor Cyan
+Write-Host '  MQTT_USER     = ""  (vazio: o firmware autentica automaticamente com o MAC)'
+Write-Host "  MQTT_PASSWORD = senha individual cadastrada para a caixa"
 Write-Host "  MQTT_HOST     = IP deste computador (acima) - so se NAO parear pelo Bluetooth"
 Write-Host "Com o pareamento Bluetooth (web: Dispositivos -> Cadastrar caixa) o IP e o Wi-Fi vao pela pagina."
+Write-Host "Obs.: caso use o usuario compartilhado de bancada ($boxUser), consulte MQTT_BOX_PASSWORD no arquivo .env."
 if ($macLimpo -ne "") {
-    Write-Host "Usuario individual da caixa tambem criado: $macLimpo"
+    Write-Host ""
+    Write-Host "Usuario individual pronto no Mosquitto: $macLimpo" -ForegroundColor Green
+    if ($senhaCaixaGeradaAgora) {
+        Aviso "Senha aleatoria gerada para $macLimpo (copie para MQTT_PASSWORD no secrets.h e NAO compartilhe/versione):"
+        Write-Host "    $SenhaMqttCaixa" -ForegroundColor Yellow
+    }
 }
+
 Write-Host ""

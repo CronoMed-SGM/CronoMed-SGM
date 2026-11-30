@@ -25,6 +25,11 @@ import lombok.Setter;
 @NoArgsConstructor
 public class Medication {
 
+    @Column(name="compartment_number") private Integer compartmentNumber;
+    @Column(name="repeat_minutes", nullable=false) private int repeatMinutes = 5;
+    @Column(name="starts_on") private java.time.LocalDate startsOn;
+    @Column(name="duration_days", nullable=false) private int durationDays;
+
     @Id
     private UUID id;
 

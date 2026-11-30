@@ -1,0 +1,46 @@
+<?xml version="1.0"?>
+<!DOCTYPE module PUBLIC
+        "-//Checkstyle//DTD Checkstyle Configuration 1.3//EN"
+        "https://checkstyle.org/dtds/configuration_1_3.dtd">
+
+<module name="Checker">
+    <property name="charset" value="UTF-8"/>
+    <property name="severity" value="warning"/>
+    <property name="fileExtensions" value="java"/>
+
+    <module name="LineLength">
+        <property name="max" value="160"/>
+        <property name="ignorePattern" value="^package.*|^import.*|http://|https://"/>
+    </module>
+
+    <module name="TreeWalker">
+        <!-- Regras criticas (quebram o build se violadas) -->
+        <module name="EmptyStatement">
+            <property name="severity" value="error"/>
+        </module>
+        <module name="EqualsHashCode">
+            <property name="severity" value="error"/>
+        </module>
+        <module name="IllegalInstantiation">
+            <property name="severity" value="error"/>
+        </module>
+        <module name="SimplifyBooleanExpression">
+            <property name="severity" value="error"/>
+        </module>
+        <module name="UpperEll">
+            <property name="severity" value="error"/>
+        </module>
+        <module name="ArrayTypeStyle">
+            <property name="severity" value="error"/>
+        </module>
+
+        <!-- Boas praticas e estilo (reportadas como warning no log do CI) -->
+        <module name="UnusedImports"/>
+        <module name="RedundantImport"/>
+        <module name="ModifierOrder"/>
+        <module name="RedundantModifier"/>
+        <module name="SimplifyBooleanReturn"/>
+        <module name="NeedBraces"/>
+        <module name="OneStatementPerLine"/>
+    </module>
+</module>

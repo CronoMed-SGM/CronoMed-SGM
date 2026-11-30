@@ -14,7 +14,7 @@ public interface PatientRepository extends JpaRepository<Patient, UUID> {
     List<Patient> findByOwnerId(UUID ownerId);
 
     @Query("select p from Patient p where p.ownerId = :uid or p.linkedUserId = :uid "
-            + "or p.id in (select g.patientId from AccessGrant g where g.granteeUserId = :uid and g.revokedAt is null) "
+            + "or p.id in (select g.patientId from AccessGrant g where g.granteeUserId = :uid and g.revokedAt is null and g.paused = false) "
             + "order by p.name")
     List<Patient> findAccessible(@Param("uid") UUID userId);
 

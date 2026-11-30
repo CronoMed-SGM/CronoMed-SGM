@@ -19,6 +19,9 @@ import lombok.Setter;
 @NoArgsConstructor
 public class User {
 
+    @jakarta.persistence.Embedded
+    private ProfileDetails details;
+
     @Id
     private UUID id;
 

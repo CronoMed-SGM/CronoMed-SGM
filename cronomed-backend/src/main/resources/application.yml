@@ -9,7 +9,7 @@ spring:
   jpa:
     open-in-view: false
     hibernate:
-      ddl-auto: validate          # o schema e gerenciado pelo Flyway (db/migration)
+      ddl-auto: validate # o schema e gerenciado pelo Flyway (db/migration)
     properties:
       hibernate:
         jdbc:
@@ -31,7 +31,7 @@ spring:
 server:
   port: 8080
   shutdown: graceful
-  forward-headers-strategy: framework   # respeita X-Forwarded-* do proxy/balanceador (HTTPS/TLS termina la)
+  forward-headers-strategy: framework # respeita X-Forwarded-* do proxy/balanceador (HTTPS/TLS termina la)
   error:
     include-message: never
     include-stacktrace: never
@@ -65,7 +65,7 @@ springdoc:
 
 cronomed:
   jwt:
-    secret: ${JWT_SECRET}              # >= 32 caracteres; gere com: openssl rand -base64 48
+    secret: ${JWT_SECRET} # >= 32 caracteres; gere com: openssl rand -base64 48
     issuer: cronomed
     access-ttl: 15m
     refresh-ttl: 7d
@@ -81,11 +81,14 @@ cronomed:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173}
   mqtt:
     enabled: ${MQTT_ENABLED:false}
-    broker-url: ${MQTT_BROKER_URL:tcp://localhost:1883}   # producao: ssl://broker:8883
+    broker-url: ${MQTT_BROKER_URL:tcp://localhost:1883} # producao: ssl://broker:8883
     username: ${MQTT_USERNAME:}
     password: ${MQTT_PASSWORD:}
     client-id: cronomed-api
     topic-prefix: cronomed/devices
+  firebase:
+    auth-enabled: ${FIREBASE_AUTH_ENABLED:false}
+    credentials-path: ${FIREBASE_CREDENTIALS_PATH:${FCM_CREDENTIALS_PATH:}}
   fcm:
     enabled: ${FCM_ENABLED:false}
     credentials-path: ${FCM_CREDENTIALS_PATH:}

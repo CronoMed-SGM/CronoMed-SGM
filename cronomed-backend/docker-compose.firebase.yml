@@ -1,0 +1,9 @@
+services:
+  api:
+    environment:
+      FIREBASE_AUTH_ENABLED: ${FIREBASE_AUTH_ENABLED:-true}
+      FCM_ENABLED: ${FCM_ENABLED:-true}
+      FIREBASE_CREDENTIALS_PATH: /run/secrets/firebase-service-account.json
+      FCM_CREDENTIALS_PATH: /run/secrets/firebase-service-account.json
+    volumes:
+      - ${FIREBASE_HOST_CREDENTIALS_PATH:?defina FIREBASE_HOST_CREDENTIALS_PATH no .env}:/run/secrets/firebase-service-account.json:ro

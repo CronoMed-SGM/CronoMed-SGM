@@ -1,0 +1,14 @@
+ALTER TABLE access_grants ADD COLUMN paused BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE access_grants ADD COLUMN role VARCHAR(20);
+ALTER TABLE access_grants ADD COLUMN registration VARCHAR(60);
+ALTER TABLE access_grants ADD COLUMN specialty VARCHAR(120);
+CREATE TABLE patient_invitations (
+ code VARCHAR(64) PRIMARY KEY,
+ patient_id UUID NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+ owner_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ name VARCHAR(120) NOT NULL, email VARCHAR(180) NOT NULL, whatsapp VARCHAR(30) NOT NULL,
+ access_level VARCHAR(10) NOT NULL, created_at TIMESTAMP WITH TIME ZONE NOT NULL,
+ expires_at TIMESTAMP WITH TIME ZONE NOT NULL, accepted_at TIMESTAMP WITH TIME ZONE,
+ cancelled BOOLEAN NOT NULL DEFAULT FALSE
+);
+CREATE INDEX ix_patient_invitations ON patient_invitations(patient_id);

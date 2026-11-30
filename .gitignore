@@ -99,3 +99,8 @@ cronomed-firmware/**/secrets.h
 hs_err_pid*
 replay_pid*
 >>>>>>> 185fa77111e23fa6888a97c8fe33b1e449ffb38e
+
+# Backups e scripts locais
+**/.backup-*/
+corrigir-sync-cronomed.bat
+corrigir-sync-cronomed.zip

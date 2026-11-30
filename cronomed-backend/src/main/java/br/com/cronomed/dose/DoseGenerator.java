@@ -107,6 +107,9 @@ public class DoseGenerator {
         Map<UUID, ScheduledDose> candidates = new LinkedHashMap<>();
         for (Schedule s : schedules.findByMedicationIdAndActiveTrue(m.getId())) {
             for (LocalDate d = startDate; !d.isAfter(endDate); d = d.plusDays(1)) {
+                if ((m.getStartsOn() != null && d.isBefore(m.getStartsOn()))
+                        || (m.getStartsOn() != null && m.getDurationDays() > 0
+                            && !d.isBefore(m.getStartsOn().plusDays(m.getDurationDays())))) continue;
                 if (!s.runsOn(d.getDayOfWeek())) {
                     continue;
                 }

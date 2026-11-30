@@ -30,6 +30,7 @@ services:
       - "1883:1883"             # em producao use 8883 com TLS (veja mosquitto.conf)
 
   api:
+    image: ${CRONOMED_API_IMAGE:-cronomed-api:local}
     build: .
     restart: unless-stopped
     depends_on:

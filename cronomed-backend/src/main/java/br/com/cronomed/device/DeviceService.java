@@ -32,6 +32,9 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class DeviceService {
 
+    private static final int MAX_PATIENTS_PER_DEVICE = 1;
+    private static final int MAX_COMPARTMENTS_PER_PATIENT = 6;
+
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final Pattern MAC_COLONS = Pattern.compile("^([0-9A-F]{2}:){5}[0-9A-F]{2}$");
     private static final Pattern MAC_PLAIN = Pattern.compile("^[0-9A-F]{12}$");
@@ -228,7 +231,7 @@ public class DeviceService {
 
     /**
      * Associa um paciente a um compartimento respeitando o limite do hardware (RNF10):
-     * ate 2 pacientes por caixa e ate 3 medicamentos (compartimentos) por paciente.
+     * 1 unico paciente por caixa e ate 6 medicamentos (compartimentos) simultaneos.
      */
     @Transactional
     public void assignPatient(Compartment c, Patient patient, IotDevice device) {
@@ -253,12 +256,12 @@ public class DeviceService {
                 forThisPatient++;
             }
         }
-        if (!patientsOnDevice.contains(patient.getId()) && patientsOnDevice.size() >= 2) {
-            throw ApiException.conflict("DEVICE_PATIENT_LIMIT", "Cada caixa suporta no maximo 2 pacientes");
+        if (!patientsOnDevice.contains(patient.getId()) && patientsOnDevice.size() >= MAX_PATIENTS_PER_DEVICE) {
+            throw ApiException.conflict("DEVICE_PATIENT_LIMIT", "Cada caixa suporta no maximo 1 paciente");
         }
-        if (forThisPatient >= 3) {
+        if (forThisPatient >= MAX_COMPARTMENTS_PER_PATIENT) {
             throw ApiException.conflict("PATIENT_COMPARTMENT_LIMIT",
-                    "Cada paciente pode ter no maximo 3 medicamentos por caixa");
+                    "Cada paciente pode ter no maximo 6 medicamentos por caixa");
         }
         c.setPatientId(patient.getId());
     }

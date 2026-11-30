@@ -77,6 +77,13 @@ public class PatientController {
         return service.changeLevel(CurrentUser.userId(), id, grantId, req.level());
     }
 
+    public record PauseRequest(boolean paused) {}
+    @PutMapping("/{id}/grants/{grantId}/pause")
+    public ResponseEntity<Void> pause(@PathVariable UUID id, @PathVariable UUID grantId, @RequestBody PauseRequest req) {
+        service.pause(CurrentUser.userId(), id, grantId, req.paused());
+        return ResponseEntity.noContent().build();
+    }
+
     @DeleteMapping("/{id}/grants/{grantId}")
     public ResponseEntity<Void> revoke(@PathVariable UUID id, @PathVariable UUID grantId) {
         service.revoke(CurrentUser.userId(), id, grantId);
