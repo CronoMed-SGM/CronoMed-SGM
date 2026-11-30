@@ -11,7 +11,6 @@ on:
 
 env:
   JAVA_VERSION: '21'
-  BACKEND_DIR: cronomed-backend
   IMAGE_NAME: cronomed-api
 
 permissions:
@@ -76,23 +75,27 @@ jobs:
         run: mvn -B package -DskipTests
 
       - name: 5. Avaliacao de vulnerabilidades em codigo e dependencias (Trivy)
-        uses: aquasecurity/trivy-action@0.28.0
-        with:
-          scan-type: 'fs'
-          scan-ref: 'cronomed-backend'
-          format: 'table'
-          severity: 'CRITICAL,HIGH'
-          exit-code: '0'
+        run: |
+          docker run --rm \
+            -v trivy-cache:/root/.cache \
+            -v "$GITHUB_WORKSPACE/cronomed-backend:/src:ro" \
+            ghcr.io/aquasecurity/trivy:latest fs \
+            --severity CRITICAL,HIGH \
+            --format table \
+            --exit-code 0 \
+            /src
 
       - name: Gerar relatorio Trivy em JSON
-        uses: aquasecurity/trivy-action@0.28.0
-        with:
-          scan-type: 'fs'
-          scan-ref: 'cronomed-backend'
-          format: 'json'
-          output: 'trivy-fs-report.json'
-          severity: 'CRITICAL,HIGH'
-          exit-code: '0'
+        run: |
+          docker run --rm \
+            -v trivy-cache:/root/.cache \
+            -v "$GITHUB_WORKSPACE:/workspace" \
+            ghcr.io/aquasecurity/trivy:latest fs \
+            --severity CRITICAL,HIGH \
+            --format json \
+            --output /workspace/trivy-fs-report.json \
+            --exit-code 0 \
+            /workspace/cronomed-backend
 
       - name: Publicar relatorio de vulnerabilidades Trivy (Artifact)
         if: always()
@@ -135,12 +138,16 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Avaliacao de vulnerabilidades na imagem Docker (Trivy Image)
-        uses: aquasecurity/trivy-action@0.28.0
-        with:
-          image-ref: ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
-          format: 'table'
-          severity: 'CRITICAL,HIGH'
-          exit-code: '0'
+        env:
+          IMAGE_REF: ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
+        run: |
+          docker run --rm \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            ghcr.io/aquasecurity/trivy:latest image \
+            --severity CRITICAL,HIGH \
+            --format table \
+            --exit-code 0 \
+            "$IMAGE_REF"
 
       - name: Publicar imagem no Docker Hub (latest + SHA)
         uses: docker/build-push-action@v6
