@@ -1,0 +1,231 @@
+name: CronoMed Backend CI/CD
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch: # Permite disparar manualmente na demonstracao em aula
+
+env:
+  JAVA_VERSION: '21'
+  BACKEND_DIR: cronomed-backend
+  IMAGE_NAME: cronomed-api
+
+permissions:
+  contents: read
+
+jobs:
+  # =========================================================================
+  # 1. CI: Build, Lint, Testes Unitarios, Cobertura e Vulnerabilidades
+  # =========================================================================
+  ci:
+    name: Build, Qualidade, Testes e Seguranca
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ env.BACKEND_DIR }}
+
+    steps:
+      - name: Checkout do repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Java 21 (Temurin) e cache do Maven
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: 'maven'
+          cache-dependency-path: cronomed-backend/pom.xml
+
+      - name: 1. Build da aplicacao (Compilacao Maven)
+        run: mvn -B clean compile
+
+      - name: 2. Teste Lint (Checkstyle)
+        run: mvn -B checkstyle:check
+
+      - name: 3. Testes unitarios e de integracao (JUnit 5 + H2)
+        run: mvn -B test
+
+      - name: 4. Teste de cobertura (JaCoCo)
+        run: mvn -B jacoco:report jacoco:check
+
+      - name: Publicar relatorio de cobertura JaCoCo (Artifact)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jacoco-coverage-report
+          path: cronomed-backend/target/site/jacoco/
+          retention-days: 14
+
+      - name: Resumo de cobertura no GitHub Actions
+        if: always()
+        run: |
+          if [ -f target/site/jacoco/jacoco.csv ]; then
+            echo "### Relatorio de Cobertura JaCoCo" >> "$GITHUB_STEP_SUMMARY"
+            awk -F"," 'NR>1 { missed+=$4; covered+=$5 } END {
+              total = missed + covered;
+              if (total > 0) printf "- **Instrucoes cobertas:** %d / %d (**%.2f%%**)\n", covered, total, (covered/total)*100;
+              else print "- Nenhuma instrucao encontrada no relatorio.";
+            }' target/site/jacoco/jacoco.csv >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Empacotar aplicacao (JAR)
+        run: mvn -B package -DskipTests
+
+      - name: 5. Avaliacao de vulnerabilidades em codigo e dependencias (Trivy)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: 'fs'
+          scan-ref: 'cronomed-backend'
+          format: 'table'
+          severity: 'CRITICAL,HIGH'
+          exit-code: '0'
+
+      - name: Gerar relatorio Trivy em JSON
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: 'fs'
+          scan-ref: 'cronomed-backend'
+          format: 'json'
+          output: 'trivy-fs-report.json'
+          severity: 'CRITICAL,HIGH'
+          exit-code: '0'
+
+      - name: Publicar relatorio de vulnerabilidades Trivy (Artifact)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-security-report
+          path: trivy-fs-report.json
+          retention-days: 14
+
+  # =========================================================================
+  # 2. CD (Docker): Build da Imagem, Scan Trivy e Push no Docker Hub
+  # =========================================================================
+  docker-build-push:
+    name: Build, Scan e Push no Docker Hub
+    runs-on: ubuntu-latest
+    needs: ci
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+
+    steps:
+      - name: Checkout do repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login no Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: 6. Build local da imagem Docker para validacao
+        uses: docker/build-push-action@v6
+        with:
+          context: ./cronomed-backend
+          file: ./cronomed-backend/Dockerfile
+          load: true
+          tags: ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Avaliacao de vulnerabilidades na imagem Docker (Trivy Image)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
+          format: 'table'
+          severity: 'CRITICAL,HIGH'
+          exit-code: '0'
+
+      - name: Publicar imagem no Docker Hub (latest + SHA)
+        uses: docker/build-push-action@v6
+        with:
+          context: ./cronomed-backend
+          file: ./cronomed-backend/Dockerfile
+          push: true
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}:latest
+            ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
+          cache-from: type=gha
+
+  # =========================================================================
+  # 3. CD (Producao): Instanciacao do Container no Runner Self-Hosted (Windows)
+  # =========================================================================
+  deploy-production:
+    name: Deploy em Producao (Self-Hosted)
+    runs-on: self-hosted
+    needs: docker-build-push
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+
+    steps:
+      - name: 7. Pull da imagem e instanciacao do container em producao
+        shell: powershell
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          PROD_APP_DIR: ${{ secrets.PROD_APP_DIR }}
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          if (-not $env:PROD_APP_DIR -or -not (Test-Path $env:PROD_APP_DIR)) {
+            throw "Secret PROD_APP_DIR nao configurado ou diretorio nao encontrado: $env:PROD_APP_DIR"
+          }
+
+          $imageSha = "$($env:DOCKERHUB_USERNAME)/$($env:IMAGE_NAME):$($env:GITHUB_SHA)"
+          $imageLatest = "$($env:DOCKERHUB_USERNAME)/$($env:IMAGE_NAME):latest"
+
+          Write-Host "Fazendo login no Docker Hub..."
+          $env:DOCKERHUB_TOKEN | docker login -u $env:DOCKERHUB_USERNAME --password-stdin
+          if ($LASTEXITCODE -ne 0) { throw "Falha no docker login." }
+
+          Write-Host "Baixando imagem publicada: $imageSha"
+          docker pull $imageSha
+          if ($LASTEXITCODE -ne 0) { throw "Falha no docker pull ($imageSha)." }
+          docker pull $imageLatest
+
+          Set-Location $env:PROD_APP_DIR
+          if (-not (Test-Path ".env")) {
+            throw "Arquivo .env nao encontrado em $env:PROD_APP_DIR"
+          }
+
+          $env:CRONOMED_API_IMAGE = $imageSha
+          Write-Host "Subindo stack de producao com a imagem $imageSha..."
+          docker compose up -d --no-build --remove-orphans
+          if ($LASTEXITCODE -ne 0) { throw "Falha no docker compose up." }
+
+          docker compose ps
+
+      - name: Validar saude da aplicacao em producao (Healthcheck)
+        shell: powershell
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          PROD_APP_DIR: ${{ secrets.PROD_APP_DIR }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $healthUrl = "http://localhost:8081/actuator/health/readiness"
+          $imageRef = "$($env:DOCKERHUB_USERNAME)/$($env:IMAGE_NAME):$($env:GITHUB_SHA)"
+          Write-Host "Aguardando API CronoMed responder em $healthUrl ..."
+
+          for ($i = 1; $i -le 18; $i++) {
+            try {
+              $resp = Invoke-RestMethod -Uri $healthUrl -Method Get -TimeoutSec 5
+              Write-Host "Healthcheck OK: $($resp | ConvertTo-Json -Compress)"
+              "### Deploy em Producao Concluido" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+              "- **Imagem:** $imageRef" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+              "- **Healthcheck:** UP ($healthUrl)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+              exit 0
+            } catch {
+              Write-Host "Tentativa $i/18 ainda indisponivel. Aguardando 5s..."
+              Start-Sleep -Seconds 5
+            }
+          }
+
+          Write-Host "Logs recentes do container api:"
+          Set-Location $env:PROD_APP_DIR
+          docker compose logs --tail=40 api
+          throw "API nao respondeu como UP dentro do tempo limite."
