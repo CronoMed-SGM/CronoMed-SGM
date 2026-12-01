@@ -182,10 +182,11 @@ jobs:
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
           PROD_APP_DIR: ${{ secrets.PROD_APP_DIR }}
         run: |
-          $ErrorActionPreference = "Stop"
+          $ErrorActionPreference = "Continue"
 
-          if (-not $env:PROD_APP_DIR -or -not (Test-Path $env:PROD_APP_DIR)) {
-            throw "Secret PROD_APP_DIR nao configurado ou diretorio nao encontrado: $env:PROD_APP_DIR"
+          $prodDir = if ($env:PROD_APP_DIR) { $env:PROD_APP_DIR.Trim().Trim('"').Trim("'") } else { "" }
+          if (-not $prodDir -or -not (Test-Path $prodDir)) {
+            throw "Secret PROD_APP_DIR nao configurado ou diretorio nao encontrado: $prodDir"
           }
 
           $imageSha = "$($env:DOCKERHUB_USERNAME)/$($env:IMAGE_NAME):$($env:GITHUB_SHA)"
@@ -193,22 +194,22 @@ jobs:
 
           Write-Host "Fazendo login no Docker Hub..."
           $env:DOCKERHUB_TOKEN | docker login -u $env:DOCKERHUB_USERNAME --password-stdin
-          if ($LASTEXITCODE -ne 0) { throw "Falha no docker login." }
+          if ($LASTEXITCODE -ne 0) { throw "Falha no docker login (exit $LASTEXITCODE)." }
 
           Write-Host "Baixando imagem publicada: $imageSha"
           docker pull $imageSha
-          if ($LASTEXITCODE -ne 0) { throw "Falha no docker pull ($imageSha)." }
+          if ($LASTEXITCODE -ne 0) { throw "Falha no docker pull ($imageSha, exit $LASTEXITCODE)." }
           docker pull $imageLatest
 
-          Set-Location $env:PROD_APP_DIR
+          Set-Location $prodDir
           if (-not (Test-Path ".env")) {
-            throw "Arquivo .env nao encontrado em $env:PROD_APP_DIR"
+            throw "Arquivo .env nao encontrado em $prodDir"
           }
 
           $env:CRONOMED_API_IMAGE = $imageSha
           Write-Host "Subindo stack de producao com a imagem $imageSha..."
           docker compose up -d --no-build --remove-orphans
-          if ($LASTEXITCODE -ne 0) { throw "Falha no docker compose up." }
+          if ($LASTEXITCODE -ne 0) { throw "Falha no docker compose up (exit $LASTEXITCODE)." }
 
           docker compose ps
 
@@ -218,14 +219,15 @@ jobs:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           PROD_APP_DIR: ${{ secrets.PROD_APP_DIR }}
         run: |
-          $ErrorActionPreference = "Stop"
+          $ErrorActionPreference = "Continue"
+          $prodDir = if ($env:PROD_APP_DIR) { $env:PROD_APP_DIR.Trim().Trim('"').Trim("'") } else { "" }
           $healthUrl = "http://localhost:8081/actuator/health/readiness"
           $imageRef = "$($env:DOCKERHUB_USERNAME)/$($env:IMAGE_NAME):$($env:GITHUB_SHA)"
           Write-Host "Aguardando API CronoMed responder em $healthUrl ..."
 
           for ($i = 1; $i -le 18; $i++) {
             try {
-              $resp = Invoke-RestMethod -Uri $healthUrl -Method Get -TimeoutSec 5
+              $resp = Invoke-RestMethod -Uri $healthUrl -Method Get -TimeoutSec 5 -ErrorAction Stop
               Write-Host "Healthcheck OK: $($resp | ConvertTo-Json -Compress)"
               "### Deploy em Producao Concluido" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
               "- **Imagem:** $imageRef" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
@@ -238,6 +240,6 @@ jobs:
           }
 
           Write-Host "Logs recentes do container api:"
-          Set-Location $env:PROD_APP_DIR
+          Set-Location $prodDir
           docker compose logs --tail=40 api
           throw "API nao respondeu como UP dentro do tempo limite."
