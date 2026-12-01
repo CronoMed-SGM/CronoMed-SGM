@@ -1,119 +1,172 @@
 rules_version = '2';
 
-// Regras de segurança do CronoMed (Cloud Firestore).
-// Cole este arquivo em: Firebase Console > Firestore Database > Regras > Publicar.
+// Regras de seguranca do CronoMed (Integracao Hibrida: API Spring Boot + Cloud Firestore).
+// Publique este arquivo em: Firebase Console > Firestore Database > Regras > Publicar.
 //
-// Ideia geral:
-//   - o id do paciente é o uid do titular (pacientes/{uid});
-//   - o titular enxerga e edita tudo do próprio paciente;
-//   - convidados têm um documento em "acessos" (id = pacienteId_uidDoConvidado) criado
-//     a partir de um convite válido; o campo "nivel" decide se podem editar;
-//   - o código do convite é o "segredo" do link: quem tem o código lê o convite (get),
-//     mas ninguém consegue listar convites de outras pessoas.
+// Estrutura canonica por UUID (mesmos UUIDs do PostgreSQL):
+// - users/{uid} (perfil, indices de pacientes acessiveis e snapshots somente-leitura do proprio usuario)
+// - patients/{patientUuid}
+//     /medications/{medUuid}
+//     /doses/{doseUuid}
+//     /compartments/{compUuid}
+//     /devices/{deviceUuid}
+//     /grants/{grantUuid}
+//
+// RBAC (RF40/RF41) e LGPD:
+// - 5 perfis: TITULAR, FAMILIAR, CUIDADOR, ENFERMEIRO (COREN), MEDICO (CRM + especialidade)
+// - 3 niveis por modulo: NONE (Sem Acesso), VIEW (Visualizacao), MANAGE (Gerenciamento)
+// - 7 modulos: doses, stock, history, medications, sharing, devices, settings
+// - Exclusao de conta/paciente e exportacao de dados sao estritamente exclusivas do Titular.
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    function logado() {
+    function isSignedIn() {
       return request.auth != null;
     }
 
-    function ehTitular(pid) {
-      return logado() && request.auth.uid == pid;
+    function isSelf(uid) {
+      return isSignedIn() && request.auth.uid == uid;
     }
 
-    function caminhoAcesso(pid) {
-      return /databases/$(database)/documents/acessos/$(pid + '_' + request.auth.uid);
+    function patientDoc(patientUuid) {
+      return get(/databases/$(database)/documents/patients/$(patientUuid));
     }
 
-    function acessoAtivo(pid) {
-      return logado()
-        && exists(caminhoAcesso(pid))
-        && get(caminhoAcesso(pid)).data.status == 'ATIVO';
+    function isPatientOwner(patientUuid) {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/patients/$(patientUuid))
+        && patientDoc(patientUuid).data.ownerId == request.auth.uid;
     }
 
-    function podeVer(pid) {
-      return ehTitular(pid) || acessoAtivo(pid);
+    function isLinkedPatient(patientUuid) {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/patients/$(patientUuid))
+        && patientDoc(patientUuid).data.linkedUserId == request.auth.uid;
     }
 
-    function podeGerenciar(pid) {
-      return ehTitular(pid)
-        || (acessoAtivo(pid) && get(caminhoAcesso(pid)).data.nivel == 'GERENCIAMENTO');
+    function grantPath(patientUuid) {
+      return /databases/$(database)/documents/patients/$(patientUuid)/grants/$(request.auth.uid);
     }
 
-    // Dados pessoais: só o próprio usuário.
-    match /usuarios/{uid} {
-      allow read, write: if ehTitular(uid);
+    function hasActiveGrant(patientUuid) {
+      return isSignedIn()
+        && exists(grantPath(patientUuid))
+        && get(grantPath(patientUuid)).data.paused == false
+        && get(grantPath(patientUuid)).data.revoked == false;
     }
 
-    // Paciente (um por titular) e tudo que pertence a ele.
-    match /pacientes/{pid} {
-      allow read: if podeVer(pid);
-      allow create: if ehTitular(pid) && request.resource.data.titularUid == pid;
-      allow update: if ehTitular(pid);
-      allow delete: if ehTitular(pid);
+    function moduleLevel(patientUuid, moduleName) {
+      let g = get(grantPath(patientUuid)).data;
+      return (g.modules is map && moduleName in g.modules)
+        ? g.modules[moduleName]
+        : (g.level in ['MANAGE', 'VIEW', 'CONFIRM'] ? g.level : 'NONE');
+    }
 
-      // Um documento por compartimento da caixa (1 a 6).
-      match /medicamentos/{comp} {
-        allow read: if podeVer(pid);
-        allow write: if podeGerenciar(pid) && comp in ['1', '2', '3', '4', '5', '6'];
+    function canViewModule(patientUuid, moduleName) {
+      return isPatientOwner(patientUuid)
+        || isLinkedPatient(patientUuid)
+        || (hasActiveGrant(patientUuid) && moduleLevel(patientUuid, moduleName) in ['VIEW', 'CONFIRM', 'MANAGE']);
+    }
+
+    function canManageModule(patientUuid, moduleName) {
+      return isPatientOwner(patientUuid)
+        || (hasActiveGrant(patientUuid) && moduleLevel(patientUuid, moduleName) == 'MANAGE');
+    }
+
+    function canConfirmDose(patientUuid) {
+      return isPatientOwner(patientUuid)
+        || isLinkedPatient(patientUuid)
+        || (hasActiveGrant(patientUuid) && moduleLevel(patientUuid, 'doses') in ['CONFIRM', 'MANAGE']);
+    }
+
+    function validSyncMetadata(data) {
+      return data.updatedAt is string
+        && data.deleted is bool
+        && data.syncStatus in ['PENDING_PUSH', 'SYNCED', 'STALE', 'REJECTED']
+        && data.lastModifiedSource in ['MOBILE', 'WEB', 'IOT', 'DEVICE', 'SERVER'];
+    }
+
+    function validGuestProfile(data) {
+      return data.role in ['FAMILIAR', 'CUIDADOR', 'ENFERMEIRO', 'MEDICO']
+        && (data.role != 'ENFERMEIRO' || (data.registration is string && data.registration.size() > 0))
+        && (data.role != 'MEDICO' || (data.registration is string && data.registration.size() > 0
+            && data.specialty is string && data.specialty.size() > 0));
+    }
+
+    // ------------------------------------------------------------------ Usuarios (escopo privado)
+    match /users/{uid} {
+      allow read, create, update: if isSelf(uid);
+      allow delete: if isSelf(uid); // exclusao definitiva exclusiva do proprio titular (LGPD)
+
+      // Indice de pacientes acessiveis para bootstrap offline
+      match /accessiblePatients/{patientUuid} {
+        allow read, write: if isSelf(uid);
       }
 
-      match /doses/{doseId} {
-        allow read: if podeVer(pid);
-        allow write: if podeGerenciar(pid);
-      }
-
-      match /dispositivos/{dispId} {
-        allow read: if podeVer(pid);
-        allow write: if podeGerenciar(pid);
+      // Espelho somente-leitura isolado para convidados com nivel VIEW (impede escrita na arvore compartilhada)
+      match /snapshots/{patientUuid}/{document=**} {
+        allow read, write: if isSelf(uid);
       }
     }
 
-    // Quem pode acompanhar quem.
-    match /acessos/{acessoId} {
-      // Lê o titular do paciente e o próprio convidado.
-      allow read: if logado()
-        && (resource.data.uid == request.auth.uid || resource.data.pacienteId == request.auth.uid);
+    // ------------------------------------------------------------------ Pacientes (arvore canonica por UUID)
+    match /patients/{patientUuid} {
+      allow read: if isPatientOwner(patientUuid) || isLinkedPatient(patientUuid) || hasActiveGrant(patientUuid);
+      allow create: if isSignedIn() && request.resource.data.ownerId == request.auth.uid;
+      allow update: if isPatientOwner(patientUuid) && request.resource.data.ownerId == resource.data.ownerId;
+      allow delete: if isPatientOwner(patientUuid); // exclusivo do titular
 
-      // O convidado cria o próprio acesso, e só com um convite pendente, válido e
-      // com o mesmo nível que o titular definiu (não dá para "se promover").
-      allow create: if logado()
-        && request.resource.data.uid == request.auth.uid
-        && acessoId == request.resource.data.pacienteId + '_' + request.auth.uid
-        && request.resource.data.status == 'ATIVO'
-        && conviteValido(request.resource.data.codigoConvite, request.resource.data.pacienteId, request.resource.data.nivel);
+      // Medicamentos (UUID canonico do PostgreSQL + metadados obrigatorios RF31-RF33)
+      match /medications/{medUuid} {
+        allow read: if canViewModule(patientUuid, 'medications') || canViewModule(patientUuid, 'stock');
+        allow create, update: if canManageModule(patientUuid, 'medications')
+          && request.resource.data.id == medUuid
+          && request.resource.data.patientId == patientUuid
+          && validSyncMetadata(request.resource.data);
+        allow delete: if isPatientOwner(patientUuid);
+      }
 
-      // Só o titular altera nível e status (pausar / reativar).
-      allow update: if ehTitular(resource.data.pacienteId)
-        && request.resource.data.uid == resource.data.uid
-        && request.resource.data.pacienteId == resource.data.pacienteId;
+      // Doses agendadas e confirmacoes (UUID deterministico do PostgreSQL)
+      match /doses/{doseUuid} {
+        allow read: if canViewModule(patientUuid, 'doses') || canViewModule(patientUuid, 'history');
+        allow create, update: if canConfirmDose(patientUuid)
+          && request.resource.data.id == doseUuid
+          && request.resource.data.patientId == patientUuid
+          && validSyncMetadata(request.resource.data);
+        allow delete: if isPatientOwner(patientUuid);
+      }
 
-      // O titular remove qualquer acesso; o convidado remove o próprio.
-      allow delete: if ehTitular(resource.data.pacienteId) || resource.data.uid == request.auth.uid;
+      // Compartimentos da caixa IoT (C1-C6)
+      match /compartments/{compUuid} {
+        allow read: if canViewModule(patientUuid, 'devices') || canViewModule(patientUuid, 'medications');
+        allow create, update: if canManageModule(patientUuid, 'devices')
+          && validSyncMetadata(request.resource.data);
+        allow delete: if isPatientOwner(patientUuid);
+      }
+
+      // Dispositivos IoT vinculados
+      match /devices/{deviceUuid} {
+        allow read: if canViewModule(patientUuid, 'devices');
+        allow create, update: if canManageModule(patientUuid, 'devices')
+          && validSyncMetadata(request.resource.data);
+        allow delete: if isPatientOwner(patientUuid);
+      }
+
+      // Permissoes de compartilhamento (documentId = granteeUserId ou grantUuid)
+      match /grants/{grantDocId} {
+        allow read: if isPatientOwner(patientUuid)
+          || canViewModule(patientUuid, 'sharing')
+          || (isSignedIn() && resource.data.granteeUserId == request.auth.uid);
+        allow create, update: if isPatientOwner(patientUuid)
+          && request.resource.data.patientId == patientUuid
+          && validGuestProfile(request.resource.data);
+        allow delete: if isPatientOwner(patientUuid);
+      }
     }
 
-    function conviteValido(codigo, pid, nivel) {
-      let c = get(/databases/$(database)/documents/convites/$(codigo)).data;
-      return c.pacienteId == pid
-        && c.status == 'PENDENTE'
-        && c.nivel == nivel
-        && c.expiraEm > request.time;
-    }
-
-    match /convites/{codigo} {
-      // Ler um convite exige conhecer o código (que é aleatório e longo).
-      allow get: if true;
-      // Listar: somente os convites do próprio titular.
-      allow list: if logado() && resource.data.pacienteId == request.auth.uid;
-      allow create: if ehTitular(request.resource.data.pacienteId)
-        && request.resource.data.status == 'PENDENTE';
-      // O convidado marca como aceito (e só isso).
-      allow update: if logado()
-        && resource.data.status == 'PENDENTE'
-        && request.resource.data.status == 'ACEITO'
-        && request.resource.data.aceitoPorUid == request.auth.uid
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'aceitoPorUid']);
-      allow delete: if ehTitular(resource.data.pacienteId);
+    // Bloqueio padrao para qualquer outra colecao nao mapeada
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }
