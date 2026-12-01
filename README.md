@@ -1,10 +1,12 @@
+Consulte [a integracao mobile/API e o roteiro de demonstracao](INTEGRACAO-MOBILE-API.md).
+
 # CronoMed
 
 ### Sistema de Gerenciamento de Medicação
 
 Projeto Interdisciplinar do 4º Semestre do Curso de Tecnologia em Desenvolvimento de Software Multiplataforma \- Fatec Praia Grande
 
-O CronoMed é uma solução integrada para reduzir o esquecimento de doses e a baixa adesão ao tratamento medicamentoso, combinando **site**, **aplicativo mobile** e um **dispositivo IoT** (caixa de medicamentos com múltiplos compartimentos). O sistema dispara alarmes sonoros e visuais sincronizados com rótulos de identificação, envia notificações no celular e permite compartilhar o histórico de uso com médicos, enfermeiros, cuidadores e familiares.
+O CronoMed é uma solução integrada para reduzir o esquecimento de doses e a baixa adesão ao tratamento medicamentoso, combinando **site | landing page | área do usuário**, **aplicativo mobile | área do usuário** e um **dispositivo IoT | caixa de medicamentos com 6 compartimentos**. O sistema dispara alarmes sonoros e visuais sincronizados com rótulos de identificação, envia notificações no celular e permite compartilhar o histórico de uso com médicos, enfermeiros, cuidadores e familiares.
 
 ## Equipe
 
@@ -112,3 +114,4 @@ A documentação detalhada do projeto (requisitos funcionais e não funcionais, 
 ## Licença
 
 Projeto acadêmico desenvolvido para a Fatec de Praia Grande. Uso e distribuição a definir pela equipe.
+
