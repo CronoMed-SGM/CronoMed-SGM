@@ -189,11 +189,14 @@ jobs:
             throw "Secret PROD_APP_DIR nao configurado ou diretorio nao encontrado: $prodDir"
           }
 
-          $imageSha = "$($env:DOCKERHUB_USERNAME)/$($env:IMAGE_NAME):$($env:GITHUB_SHA)"
-          $imageLatest = "$($env:DOCKERHUB_USERNAME)/$($env:IMAGE_NAME):latest"
+          $dockerUser = $env:DOCKERHUB_USERNAME.Trim()
+          $dockerToken = $env:DOCKERHUB_TOKEN.Trim()
+
+          $imageSha = "$dockerUser/$($env:IMAGE_NAME):$($env:GITHUB_SHA)"
+          $imageLatest = "$dockerUser/$($env:IMAGE_NAME):latest"
 
           Write-Host "Fazendo login no Docker Hub..."
-          $env:DOCKERHUB_TOKEN | docker login -u $env:DOCKERHUB_USERNAME --password-stdin
+          $dockerToken | docker login -u $dockerUser --password-stdin
           if ($LASTEXITCODE -ne 0) { throw "Falha no docker login (exit $LASTEXITCODE)." }
 
           Write-Host "Baixando imagem publicada: $imageSha"
@@ -221,8 +224,9 @@ jobs:
         run: |
           $ErrorActionPreference = "Continue"
           $prodDir = if ($env:PROD_APP_DIR) { $env:PROD_APP_DIR.Trim().Trim('"').Trim("'") } else { "" }
+          $dockerUser = $env:DOCKERHUB_USERNAME.Trim()
           $healthUrl = "http://localhost:8081/actuator/health/readiness"
-          $imageRef = "$($env:DOCKERHUB_USERNAME)/$($env:IMAGE_NAME):$($env:GITHUB_SHA)"
+          $imageRef = "$dockerUser/$($env:IMAGE_NAME):$($env:GITHUB_SHA)"
           Write-Host "Aguardando API CronoMed responder em $healthUrl ..."
 
           for ($i = 1; $i -le 18; $i++) {
