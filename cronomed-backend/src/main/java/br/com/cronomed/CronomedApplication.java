@@ -13,3 +13,4 @@ public class CronomedApplication {
         SpringApplication.run(CronomedApplication.class, args);
     }
 }
+//TESTE APLICAÇÃO
