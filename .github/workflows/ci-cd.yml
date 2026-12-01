@@ -176,7 +176,7 @@ jobs:
 
     steps:
       - name: 7. Pull da imagem e instanciacao do container em producao
-        shell: powershell
+        shell: pwsh
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -214,7 +214,7 @@ jobs:
           docker compose ps
 
       - name: Validar saude da aplicacao em producao (Healthcheck)
-        shell: powershell
+        shell: pwsh
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           PROD_APP_DIR: ${{ secrets.PROD_APP_DIR }}
