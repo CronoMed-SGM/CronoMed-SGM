@@ -130,7 +130,7 @@ void checkResetButton() {
     if (millis() - g_pressStart >= RESET_BUTTON_HOLD_MS) {
       LOGF("[reset] Botao segurado por 3s: ativando modo Bluetooth para configurar Wi-Fi\n");
       Alarm::blip(300);
-      Settings::factoryReset();
+      Settings::requestWifiReconfiguration();
       delay(300);
       ESP.restart();
     }

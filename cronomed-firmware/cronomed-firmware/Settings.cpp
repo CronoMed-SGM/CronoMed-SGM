@@ -49,6 +49,7 @@ bool hasStoredWifi() { return g_stored; }
 
 bool provisioningNeeded() {
 #if PROVISIONING_BLE
+  if (g_forceBle) return true;
   if (g_stored) return false;
   return g_forceBle || g_ssid.length() == 0;
 #else
@@ -84,6 +85,12 @@ void updateWifiOnly(const String& ssid, const String& pass, const String& broker
   g_ssid = ssid;
   g_pass = pass;
   g_stored = true;
+}
+
+void requestWifiReconfiguration() {
+  g_prefs.begin("cronomed", false);
+  g_prefs.putBool("forceBle", true);
+  g_prefs.end();
 }
 
 void factoryReset() {

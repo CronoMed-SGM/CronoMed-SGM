@@ -18,4 +18,5 @@ void updateWifiOnly(const String& ssid, const String& pass, const String& broker
 
 /** Reset de fabrica (Regra 6 - Portabilidade). */
 void factoryReset();
+void requestWifiReconfiguration();
 }  // namespace Settings
