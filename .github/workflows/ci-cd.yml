@@ -78,8 +78,10 @@ jobs:
         run: |
           docker run --rm \
             -v trivy-cache:/root/.cache \
+            -v "$HOME/.m2:/root/.m2:ro" \
             -v "$GITHUB_WORKSPACE/cronomed-backend:/src:ro" \
             ghcr.io/aquasecurity/trivy:latest fs \
+            --offline-scan \
             --severity CRITICAL,HIGH \
             --format table \
             --exit-code 0 \
@@ -89,8 +91,10 @@ jobs:
         run: |
           docker run --rm \
             -v trivy-cache:/root/.cache \
+            -v "$HOME/.m2:/root/.m2:ro" \
             -v "$GITHUB_WORKSPACE:/workspace" \
             ghcr.io/aquasecurity/trivy:latest fs \
+            --offline-scan \
             --severity CRITICAL,HIGH \
             --format json \
             --output /workspace/trivy-fs-report.json \
@@ -144,6 +148,7 @@ jobs:
           docker run --rm \
             -v /var/run/docker.sock:/var/run/docker.sock \
             ghcr.io/aquasecurity/trivy:latest image \
+            --offline-scan \
             --severity CRITICAL,HIGH \
             --format table \
             --exit-code 0 \
